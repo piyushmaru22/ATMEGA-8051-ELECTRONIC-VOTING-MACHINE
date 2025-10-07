@@ -1,0 +1,224 @@
+; 8051 EVM Assembly Code (Verified and Improved)
+; Port Definitions
+LCD_DATA EQU P2    ; LCD Data Port
+RS       BIT P3.0  ; Register Select
+RW       BIT P3.1  ; Read/Write
+EN       BIT P3.2  ; Enable
+BTN1     BIT P1.0  ; Button 1 - Candidate 1
+BTN2     BIT P1.1  ; Button 2 - Candidate 2
+BTN3     BIT P1.2  ; Button 3 - Candidate 3
+BTN4     BIT P1.3  ; Button 4 - Candidate 4
+
+; RAM Locations for Vote Counts
+VOTE1    EQU 30H   ; Candidate 1 votes
+VOTE2    EQU 31H   ; Candidate 2 votes
+VOTE3    EQU 32H   ; Candidate 3 votes
+VOTE4    EQU 33H   ; Candidate 4 votes
+
+ORG 0000H  
+    MOV P2,#00H
+    MOV P0,#00H; Start at reset vector
+    
+	
+	MOV P1, #0FFH      ; Configure P1 as input with pull-ups
+    ACALL LCD_INIT     ; Initialize LCD
+    
+    ; Display Welcome Message
+    MOV DPTR, #WELCOME1
+    ACALL DISPLAY_STR
+    MOV A, #0C0H       ; Move to second line
+    ACALL LCD_CMD
+    MOV DPTR, #WELCOME2
+    ACALL DISPLAY_STR
+
+VOTE_LOOP:
+    JB BTN1, CHECK2 	; Check Button 1 (active low)
+    ACALL VOTE_C1
+    ACALL DEBOUNCE     ; Wait for button release
+CHECK2:
+    JB BTN2, CHECK3 	; Check Button 2
+    ACALL VOTE_C2
+    ACALL DEBOUNCE
+CHECK3:
+    JB BTN3, CHECK4 	; Check Button 3
+    ACALL VOTE_C3
+    ACALL DEBOUNCE
+	SETB P0.5
+    ACALL DELAY
+	ACALL DELAY
+    CLR P0.5
+	
+CHECK4:
+    JB BTN4, VOTE_LOOP ; Check Button 4
+    ACALL VOTE_C4
+    ACALL DEBOUNCE
+    SJMP VOTE_LOOP     ; Infinite loop
+
+; Voting Subroutines
+VOTE_C1:
+    INC VOTE1          ; Increment Candidate 1 votes
+    ACALL VOTE_CONFIRM
+    RET
+
+VOTE_C2:
+    INC VOTE2          ; Increment Candidate 2 votes
+    ACALL VOTE_CONFIRM
+    RET
+
+VOTE_C3:
+    INC VOTE3          ; Increment Candidate 3 votes
+    ACALL VOTE_CONFIRM
+    RET
+
+VOTE_C4:
+    INC VOTE4          ; Increment Candidate 4 votes
+    ACALL VOTE_CONFIRM
+    RET
+
+; LCD Initialization
+LCD_INIT:
+    MOV A, #38H        ; 2 lines, 5x7 matrix
+    ACALL LCD_CMD
+    MOV A, #0EH        ; Display on, cursor on
+    ACALL LCD_CMD
+    MOV A, #06H        ; Increment cursor
+    ACALL LCD_CMD
+    MOV A, #01H        ; Clear display
+    ACALL LCD_CMD
+    ACALL DELAY        ; Wait for LCD to initialize
+    RET
+
+; Send Command to LCD
+LCD_CMD:
+    MOV LCD_DATA, A    ; Put command on data port
+    CLR RS             ; Command mode
+    CLR RW             ; Write mode
+    SETB EN            ; Enable pulse high
+    ACALL DELAY_SHORT
+    CLR EN             ; Enable pulse low
+    ACALL DELAY        ; Wait for command to process
+    RET
+
+; Send Data to LCD
+LCD_DATA_OUT:
+    MOV LCD_DATA, A    ; Put data on data port
+    SETB RS            ; Data mode
+    CLR RW             ; Write mode
+    SETB EN            ; Enable pulse high
+    ACALL DELAY_SHORT
+    CLR EN             ; Enable pulse low
+    ACALL DELAY        ; Wait for data to process
+    RET
+
+; Display String
+DISPLAY_STR:
+    CLR A              ; Clear A for table lookup
+    MOVC A, @A+DPTR    ; Get character from code memory
+    JZ DISP_END        ; If zero, end of string
+    ACALL LCD_DATA_OUT ; Display character
+    INC DPTR           ; Move to next character
+    SJMP DISPLAY_STR   ; Repeat
+DISP_END:
+    RET
+
+; Vote Confirmation and Result Display
+VOTE_CONFIRM:
+    MOV A, #01H        ; Clear display
+    ACALL LCD_CMD
+    MOV DPTR, #VOTE_MSG
+    ACALL DISPLAY_STR  ; Show "Vote Casted!"
+    ACALL DELAY_LONG   ; Wait to show confirmation
+    
+    ; Display Results
+    MOV A, #01H        ; Clear display
+    ACALL LCD_CMD
+    MOV A, #80H        ; First line
+    ACALL LCD_CMD
+    
+    ; Display C1:
+    MOV DPTR, #CAND1
+    ACALL DISPLAY_STR
+    MOV A, VOTE1
+    ACALL DISP_NUM
+    
+    ; Display C2:
+    MOV DPTR, #CAND2
+    ACALL DISPLAY_STR
+    MOV A, VOTE2
+    ACALL DISP_NUM
+    
+    MOV A, #0C0H       ; Second line
+    ACALL LCD_CMD
+    
+    ; Display C3:
+    MOV DPTR, #CAND3
+    ACALL DISPLAY_STR
+    MOV A, VOTE3
+    ACALL DISP_NUM
+    
+    ; Display C4:
+    MOV DPTR, #CAND4
+    ACALL DISPLAY_STR
+    MOV A, VOTE4
+    ACALL DISP_NUM
+    RET
+
+; Display Number (0-99)
+DISP_NUM:
+    MOV B, #10         ; Divide by 10
+    DIV AB             ; Tens in A, Units in B
+    ADD A, #30H        ; Convert tens to ASCII
+    ACALL LCD_DATA_OUT
+    MOV A, B           ; Move units to A
+    ADD A, #30H        ; Convert units to ASCII
+    ACALL LCD_DATA_OUT
+    RET
+
+; Delay Routines
+DELAY:
+    MOV R7, #0FFH      ; Basic delay loop (~65ms at 11.0592 MHz)
+DEL1:
+    MOV R6, #0FFH
+DEL2:
+    DJNZ R6, DEL2
+    DJNZ R7, DEL1
+    RET
+
+DELAY_SHORT:
+    MOV R7, #05H       ; Short delay (~5us at 11.0592 MHz)
+DS1:
+    DJNZ R7, DS1
+    RET
+
+DELAY_LONG:
+    MOV R5, #05H       ; Longer delay (~325ms at 11.0592 MHz)
+DL1:
+    MOV R7, #0FFH
+DL2:
+    MOV R6, #0FFH
+DL3:
+    DJNZ R6, DL3
+    DJNZ R7, DL2
+    DJNZ R5, DL1
+    RET
+
+; Debounce Routine (New)
+DEBOUNCE:
+    ACALL DELAY        ; Initial debounce delay
+WAIT_RELEASE:
+    MOV A, P1          ; Read Port 1
+    ANL A, #0FH        ; Mask upper nibble (check P1.0-P1.3)
+    CJNE A, #0FH, WAIT_RELEASE ; Wait until all buttons are released (1111b)
+    ACALL DELAY        ; Additional delay after release
+    RET
+
+; String Data
+WELCOME1: DB "EVM Voting Sys", 0
+WELCOME2: DB "Press to Vote ", 0
+VOTE_MSG: DB "Vote Casted!  ", 0
+CAND1:    DB "C1:", 0
+CAND2:    DB " C2:", 0
+CAND3:    DB "C3:", 0
+CAND4:    DB " C4:", 0
+
+END
